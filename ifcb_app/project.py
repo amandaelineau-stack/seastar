@@ -139,11 +139,14 @@ FLOW_ML_PER_MIN = 0.25  # IFCB sample flow rate, as in WHOI's ml_analyzed
 STATS_CSV = "bin_stats.csv"
 # Per bin, from the .hdr and .adc. stream_*: ROI y (pixels) of the images, median and 10-90 % range; cut_left: images
 # starting at x = 0; right_edge / cut_right: the largest x + width of the bin and how many images reach it.
-# syringe_ml: SyringeSampleVolume of the .hdr (mL), the volume the run was set to analyse.
+# syringe_ml: the volume the run was set to analyse (mL): SyringeSampleVolume of the .hdr, altSyringeSampleVolume when
+# sampleType is Alternative (alternative = 1).
 STATS_FIELDS = ["rois", "ml_analyzed", "rois_per_ml", "triggers", "images_per_trigger", "run_time", "humidity",
                 "humidity_alarm", "stream_y_median", "stream_y_spread", "cut_left", "right_edge", "cut_right",
-                "syringe_ml"]
-HDR_ONLY = {"syringe_ml"}  # added later: for bins counted before, read from the .hdr alone, not the .adc again
+                "syringe_ml", "alternative"]
+# Added later: for bins counted before, read from the .hdr alone, not the .adc again. "alternative" (2026-12-07): rows
+# counted before it took SyringeSampleVolume even for an Alternative sample, so they are read again.
+HDR_ONLY = {"syringe_ml", "alternative"}
 
 
 def bin_stats(root, bins, progress=None):
@@ -156,7 +159,7 @@ def bin_stats(root, bins, progress=None):
     for i, b in enumerate(new, 1):
         old = stats.get(b) or {}
         if old and all(k in old for k in STATS_FIELDS if k not in HDR_ONLY):
-            stats[b] = {**old, "syringe_ml": hdr_numbers(raw[b])("SyringeSampleVolume")}
+            stats[b] = {**old, **syringe(hdr_numbers(raw[b]))}
         else:
             stats[b] = read_bin_stats(raw[b], b)
         if i % 20 == 0:
@@ -208,7 +211,16 @@ def hdr_numbers(path):
             return float(hdr.get(key, default))
         except (TypeError, ValueError):
             return default
+    number.hdr = hdr  # the text values (sampleType)
     return number
+
+
+def syringe(number):
+    """syringe_ml and alternative of a bin, from its hdr_numbers: the expected run time depends on the volume of the
+    settings used, altSyringeSampleVolume for an Alternative sample (Emilie Houliez, 2026-12-07)."""
+    alternative = str(number.hdr.get("sampleType", "")).strip().lower().startswith("alt")
+    return {"syringe_ml": number("altSyringeSampleVolume" if alternative else "SyringeSampleVolume"),
+            "alternative": float(alternative)}
 
 
 def read_bin_stats(path, bin_name):
@@ -231,7 +243,7 @@ def read_bin_stats(path, bin_name):
             "stream_y_median": statistics.median(ys) if ys else float("nan"), "stream_y_spread": q(0.9) - q(0.1),
             "cut_left": sum(1 for r in rois if r["x"] <= 0), "right_edge": right,
             "cut_right": sum(1 for r in rois if r["x"] + r["width"] >= right),
-            "syringe_ml": number("SyringeSampleVolume")}
+            **syringe(number)}
 
 
 def write_status(path, status, tries=10):
@@ -355,7 +367,7 @@ QC_GOOD, QC_MISSING = 1, 9
 # Written as the conditions a good bin meets, with what the flags mean: the names of the failures ("Incomplete
 # run") here read as a problem of a bin flagged 1 (Amanda, 2026-11-25). The failures are in sample_acq_qc_flag_causes.
 QC_PROCEDURE = ("Bin checks of the IFCB app: run time at least half the expected (1200 s per 5 mL of "
-                "SyringeSampleVolume) and at least 85 % as many images as triggers. Flag 1 = passed, 4 = failed, "
+                "SyringeSampleVolume, or of altSyringeSampleVolume when sampleType is Alternative) and at least 85 % as many images as triggers. Flag 1 = passed, 4 = failed, "
                 "9 = not checkable. NOC IFCB QC procedure in development.")
 # Checks of each image (Amanda, 2026-11-25): the columns are in every EcoTaxa table, empty until the NOC IFCB QC
 # procedure sets the methods and thresholds (cut image; image outside the stream of particles). Same pattern as the

@@ -44,7 +44,7 @@ def test_create_and_scan():
         stats = project.bin_stats(root, ["D20260802T010203_IFCB225"])["D20260802T010203_IFCB225"]
         expected = {"rois": 2, "ml_analyzed": 5.0, "rois_per_ml": 0.4,  # 0.25 mL/min x 20 min
                     "triggers": 3, "images_per_trigger": 0.667, "run_time": 1260, "humidity": 95.5, "humidity_alarm": 90,
-                    "stream_y_median": 7, "cut_left": 1, "right_edge": 14, "cut_right": 1, "syringe_ml": 5}
+                    "stream_y_median": 7, "cut_left": 1, "right_edge": 14, "cut_right": 1, "syringe_ml": 5, "alternative": 0}
         assert {k: stats[k] for k in expected} == expected, stats
         assert os.path.isfile(os.path.join(root, "log", project.STATS_CSV))
         assert project.load_stats(root)["D20260802T010203_IFCB225"] == stats  # saved and read back
@@ -52,6 +52,11 @@ def test_create_and_scan():
         old = {k: v for k, v in stats.items() if k != "syringe_ml"}  # counted before syringe_ml: only the .hdr is read
         project.save_stats(root, {"D20260802T010203_IFCB225": old})
         assert project.bin_stats(root, ["D20260802T010203_IFCB225"])["D20260802T010203_IFCB225"] == stats
+        with open(os.path.join(day, "D20260802T010203_IFCB225.hdr"), "a") as f:  # alternative settings: their volume
+            f.write("sampleType: Alternative\naltSyringeSampleVolume: 2.5\n")
+        project.save_stats(root, {"D20260802T010203_IFCB225": {k: v for k, v in stats.items() if k != "alternative"}})
+        again = project.bin_stats(root, ["D20260802T010203_IFCB225"])["D20260802T010203_IFCB225"]
+        assert (again["syringe_ml"], again["alternative"]) == (2.5, 1), again  # an older row is read again
 
         from datetime import datetime
         t = lambda b: datetime.strptime(b.split("_")[0], "D%Y%m%dT%H%M%S")

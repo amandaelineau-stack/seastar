@@ -92,7 +92,8 @@ Only the well-established checks, none of them compared with the rest of the cru
 would look good). The NOC IFCB QC procedure, in development, will add more.
 
 - **Incomplete run** (bad, flag 4): the run time is less than half the expected one. A 5 mL sample takes about
-  1200 s; the expected time is scaled to the `SyringeSampleVolume` of the `.hdr` (600 s for 5 mL, 300 s for 2.5 mL).
+  1200 s; the expected time is scaled to the `SyringeSampleVolume` of the `.hdr`, or to its
+  `altSyringeSampleVolume` when `sampleType` is Alternative (600 s for 5 mL, 300 s for 2.5 mL).
 - **Few images per trigger** (bad, flag 4): more than 15 % fewer images than triggers, images lost.
 - **Gap in the sampling**: no bin for a long time (instrument stopped, or bins missing from `raw/`); not a flag, and
   meaningless for discrete samples (e.g. Niskin bottles analysed in batches).
