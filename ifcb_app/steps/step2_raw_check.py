@@ -47,14 +47,14 @@ else:
 bin_problems = project.check_bins(stats, metadata.bin_time)
 project.write_qc(str(folder), stats, bin_problems)  # for the EcoTaxa tables, step 5
 rows = project.qc_rows(stats, bin_problems)
-LABELS = {"sample_acq_qc_images": "Images", "sample_acq_volume_analyzed_ml": "mL analysed",
-          "sample_acq_qc_syringe_volume_ml": "Syringe volume (mL)", "sample_acq_qc_run_time_s": "Run time (s)",
-          "sample_acq_qc_images_per_trigger": "Images per trigger", "sample_acq_qc_humidity_pct": "Humidity (%)",
-          "sample_acq_qc_stream_y_median_px": "Stream position, y (px)", "sample_acq_qc_stream_y_spread_px": "Stream width, y (px)",
-          "sample_acq_qc_cut_images_pct": "Cut images (%)"}
+LABELS = {"acq_qc_images": "Images", "acq_volume_analyzed_ml": "mL analysed",
+          "acq_qc_syringe_volume_ml": "Syringe volume (mL)", "acq_qc_run_time_s": "Run time (s)",
+          "acq_qc_images_per_trigger": "Images per trigger", "acq_qc_humidity_pct": "Humidity (%)",
+          "acq_qc_stream_y_median_px": "Stream position, y (px)", "acq_qc_stream_y_spread_px": "Stream width, y (px)",
+          "acq_qc_cut_images_pct": "Cut images (%)"}
 FLAG_COLOURS = {3: "background-color: rgba(235,104,52,.30)", 4: "background-color: rgba(200,40,40,.40)",
                 9: "background-color: rgba(120,120,120,.15)"}
-bad = [r for r in rows if r["sample_acq_qc_flag"] in (3, 4)]
+bad = [r for r in rows if r["acq_qc_flag"] in (3, 4)]
 gaps = [p for p in bin_problems if p["check"] == "Gap in the sampling"]
 if bad:
     st.warning(f"**{len(bad)} bad bin(s)** (flag 4) out of {len(rows)}. "
@@ -65,9 +65,9 @@ show_all = st.toggle("Show every bin", value=not bad, key=f"qc_all_{folder}")
 shown = rows if show_all else bad
 if shown:
     table = pd.DataFrame([{"Bin": r["bin"], **{LABELS[c]: r[c] for _, c, _, _ in project.QC_COLUMNS},
-                           "Flag": r["sample_acq_qc_flag"], "Reasons": r["sample_acq_qc_flag_causes"]} for r in shown])
+                           "Flag": r["acq_qc_flag"], "Reasons": r["acq_qc_flag_causes"]} for r in shown])
     flags = pd.DataFrame([{LABELS[c]: r[c + "_flag"] for _, c, check, _ in project.QC_COLUMNS if check}
-                          | {"Flag": r["sample_acq_qc_flag"]} for r in shown])
+                          | {"Flag": r["acq_qc_flag"]} for r in shown])
     styled = table.style.apply(lambda col: [FLAG_COLOURS.get(f, "") for f in flags[col.name]]
                                if col.name in flags.columns else [""] * len(col), axis=0)
     st.dataframe(styled, width="stretch", hide_index=True,
@@ -76,8 +76,9 @@ st.caption("One row per bin, one column per value measured: **red** = bad (flag 
            "*Flag* is the worst of the bin (1 = good). Only the run time and the images per trigger are checked, the "
            "other values have no flag (the NOC IFCB QC procedure is in development). Flags of the IODE scale, "
            f"used by BODC. The checks with a flag are saved in `metadata/{project.QC_CSV}` and put in the EcoTaxa tables "
-           "(step 5) as sample columns: the volume analysed, each checked value (`sample_acq_qc_run_time_s`, `sample_acq_qc_images_per_trigger`) "
-           "with its flag (`…_flag`), the worst flag (`sample_acq_qc_flag`), the reasons (`sample_acq_qc_flag_causes`) and the procedure, "
+           "(step 5) as acquisition columns (one EcoTaxa acquisition per bin): the volume analysed, the run time "
+           "(`acq_qc_run_time_s`), each flag (`…_flag`; images per trigger = `acq_roi_count` / `acq_trigger_count` of the "
+           "same table, so its flag only), the worst flag (`acq_qc_flag`), the reasons (`acq_qc_flag_causes`) and the procedure, "
            "so that doubtful bins are known before the classification and can be filtered in EcoTaxa. The values "
            "without a flag are shown here only.")
 if bin_problems:
@@ -94,7 +95,8 @@ would look good). The NOC IFCB QC procedure, in development, will add more.
 - **Incomplete run** (bad, flag 4): the run time is less than half the expected one. A 5 mL sample takes about
   1200 s; the expected time is scaled to the `SyringeSampleVolume` of the `.hdr`, or to its
   `altSyringeSampleVolume` when `sampleType` is Alternative (600 s for 5 mL, 300 s for 2.5 mL).
-- **Few images per trigger** (bad, flag 4): more than 15 % fewer images than triggers, images lost.
+- **Few images per trigger** (bad, flag 4): `roiCount` / `triggerCount` of the `.hdr` under 0.85, i.e. more than
+  15 % fewer images than triggers, images lost.
 - **Gap in the sampling**: no bin for a long time (instrument stopped, or bins missing from `raw/`); not a flag, and
   meaningless for discrete samples (e.g. Niskin bottles analysed in batches).
 - The other values (images, volume, humidity, position and width of the stream, cut images) are given without a
@@ -112,17 +114,17 @@ figures = qc.charts(df, variables, None)
 HOW_TO_READ = ("Each point is a bin, against the time the IFCB analysed it. Only the bins flagged for a reason the figure "
                "shows are coloured, and the legend names the reason. Hover a point: *to check* lists every reason of the "
                "bin. Drag to pan, Shift + mouse wheel to zoom, double-click to reset.")
-RUN = ["rois_per_ml", "images_per_trigger"]  # the values behind the sample_acq_ columns of the EcoTaxa tables
+RUN = ["rois_per_ml", "images_per_trigger"]  # the values behind the acq_ columns of the EcoTaxa tables
 names = [c for c, _, _ in variables]
 groups = [("Run in the IFCB: concentration and images per trigger",
-           "In the EcoTaxa tables (step 5): `sample_acq_volume_analyzed_ml` (the volume analysed, from which the "
+           "In the EcoTaxa tables (step 5): `acq_volume_analyzed_ml` (the volume analysed, from which the "
            "concentration is computed) and "
-           "`sample_acq_qc_images_per_trigger` with its flag, summed up in `sample_acq_qc_flag`, "
-           "`sample_acq_qc_flag_causes` and `sample_acq_qc_procedure`. The run time (`sample_acq_qc_run_time_s`) is "
+           "`acq_qc_images_per_trigger_flag` (images per trigger = `acq_roi_count` / `acq_trigger_count`), summed up in `acq_qc_flag`, "
+           "`acq_qc_flag_causes` and `acq_qc_procedure`. The run time (`acq_qc_run_time_s`) is "
            "checked in the table above.", [c for c in names if c in RUN]),
           ("Flow, camera field and humidity: values without a flag",
            "Shown here only, not in the EcoTaxa tables yet: once the NOC IFCB QC procedure sets their limits, they will "
-           "be checks of the run, i.e. `sample_acq_qc_…` columns with their flag.", [c for c in names if c not in RUN])]
+           "be checks of the run, i.e. `acq_qc_…` columns with their flag.", [c for c in names if c not in RUN])]
 for title, where, cols in groups:
     if not cols:
         continue

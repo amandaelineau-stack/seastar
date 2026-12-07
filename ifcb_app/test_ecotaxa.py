@@ -51,7 +51,7 @@ def test_add_columns():
             rows = list(csv.reader(io.StringIO(z.read("p/ecotaxa_x.tsv").decode()), delimiter="\t"))
             assert z.read("p/a_1.png") == b"image"
         assert rows[0] == ["object_id", "object_area", *project.OBJECT_QC_COLUMNS], rows[0]
-        assert rows[1][2:4] == ["[t]", "[f]"] and rows[2] == ["a_1", "20"] + [""] * 7, rows
+        assert rows[1][2:4] == ["[f]", "[f]"] and rows[1][4] == "[t]" and rows[2] == ["a_1", "20"] + [""] * 7, rows
 
 
 def test_compare():

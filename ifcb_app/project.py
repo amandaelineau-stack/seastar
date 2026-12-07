@@ -140,13 +140,16 @@ STATS_CSV = "bin_stats.csv"
 # Per bin, from the .hdr and .adc. stream_*: ROI y (pixels) of the images, median and 10-90 % range; cut_left: images
 # starting at x = 0; right_edge / cut_right: the largest x + width of the bin and how many images reach it.
 # syringe_ml: the volume the run was set to analyse (mL): SyringeSampleVolume of the .hdr, altSyringeSampleVolume when
-# sampleType is Alternative (alternative = 1).
+# sampleType is Alternative (alternative = 1). roi_count: roiCount of the .hdr; images_per_trigger = roiCount /
+# triggerCount, the two counts of the EcoTaxa tables (acq_roi_count, acq_trigger_count), or images of the .adc if the
+# .hdr has no roiCount.
 STATS_FIELDS = ["rois", "ml_analyzed", "rois_per_ml", "triggers", "images_per_trigger", "run_time", "humidity",
                 "humidity_alarm", "stream_y_median", "stream_y_spread", "cut_left", "right_edge", "cut_right",
-                "syringe_ml", "alternative"]
+                "syringe_ml", "alternative", "roi_count"]
 # Added later: for bins counted before, read from the .hdr alone, not the .adc again. "alternative" (2026-12-07): rows
-# counted before it took SyringeSampleVolume even for an Alternative sample, so they are read again.
-HDR_ONLY = {"syringe_ml", "alternative"}
+# counted before it took SyringeSampleVolume even for an Alternative sample; "roi_count" (2026-12-07): images per
+# trigger was counted from the .adc. Both are read again.
+HDR_ONLY = {"syringe_ml", "alternative", "roi_count"}
 
 
 def bin_stats(root, bins, progress=None):
@@ -159,7 +162,7 @@ def bin_stats(root, bins, progress=None):
     for i, b in enumerate(new, 1):
         old = stats.get(b) or {}
         if old and all(k in old for k in STATS_FIELDS if k not in HDR_ONLY):
-            stats[b] = {**old, **syringe(hdr_numbers(raw[b]))}
+            stats[b] = {**old, **hdr_fields(hdr_numbers(raw[b]), old["rois"])}
         else:
             stats[b] = read_bin_stats(raw[b], b)
         if i % 20 == 0:
@@ -215,12 +218,16 @@ def hdr_numbers(path):
     return number
 
 
-def syringe(number):
-    """syringe_ml and alternative of a bin, from its hdr_numbers: the expected run time depends on the volume of the
-    settings used, altSyringeSampleVolume for an Alternative sample (Emilie Houliez, 2026-12-07)."""
+def hdr_fields(number, rois):
+    """The STATS_FIELDS of a bin read from its .hdr alone (number = its hdr_numbers; rois = images of its .adc, used if
+    the .hdr has no roiCount). The expected run time depends on the volume of the settings used, altSyringeSampleVolume
+    for an Alternative sample (Emilie Houliez, 2026-12-07)."""
     alternative = str(number.hdr.get("sampleType", "")).strip().lower().startswith("alt")
+    roi_count, triggers = number("roiCount"), number("triggerCount")
+    images = roi_count if roi_count == roi_count else rois  # NaN: no roiCount
     return {"syringe_ml": number("altSyringeSampleVolume" if alternative else "SyringeSampleVolume"),
-            "alternative": float(alternative)}
+            "alternative": float(alternative), "roi_count": roi_count,
+            "images_per_trigger": round(images / triggers, 3) if triggers > 0 else float("nan")}
 
 
 def read_bin_stats(path, bin_name):
@@ -237,13 +244,13 @@ def read_bin_stats(path, bin_name):
     right = max((r["x"] + r["width"] for r in rois), default=0)
     q = lambda p: ys[min(len(ys) - 1, int(p * len(ys)))] if ys else float("nan")
     return {"rois": n, "ml_analyzed": round(ml, 4), "rois_per_ml": round(n / ml, 2) if ml > 0 else float("nan"),
-            "triggers": triggers, "images_per_trigger": round(n / triggers, 3) if triggers > 0 else float("nan"),
+            "triggers": triggers,
             "run_time": round(run_time, 1), "humidity": round(number("humidity"), 2),
             "humidity_alarm": number("HumidityAlarmThreshold(%)", 90.0),
             "stream_y_median": statistics.median(ys) if ys else float("nan"), "stream_y_spread": q(0.9) - q(0.1),
             "cut_left": sum(1 for r in rois if r["x"] <= 0), "right_edge": right,
             "cut_right": sum(1 for r in rois if r["x"] + r["width"] >= right),
-            **syringe(number)}
+            **hdr_fields(number, n)}
 
 
 def write_status(path, status, tries=10):
@@ -304,7 +311,7 @@ def cut_percent(stats):
 BIN_CHECKS = {"Incomplete run": "rois_per_ml", "Few images per trigger": "images_per_trigger",
               "Gap in the sampling": "rois_per_ml"}
 RUN_TIME_PER_ML = 1200 / 5  # s: a 5 mL sample takes about 1200 s
-TRIGGER_LOSS = 0.15  # more than 15 % fewer images than triggers: bad
+TRIGGER_LOSS = 0.15  # roiCount / triggerCount under 0.85: bad
 
 
 def check_bins(stats, bin_time):
@@ -324,10 +331,9 @@ def check_bins(stats, bin_time):
         if v("run_time") < 0.5 * expected:
             add("Incomplete run", b, f"{v('run_time'):.0f} s, less than half the {expected:.0f} s expected for a "
                 f"{v('syringe_ml'):g} mL sample")
-        if s["rois"] < (1 - TRIGGER_LOSS) * v("triggers"):
-            add("Few images per trigger", b, f"{s['rois']:.0f} images for {v('triggers'):.0f} triggers: "
-                f"{100 * (1 - s['rois'] / v('triggers')):.0f} % fewer images than triggers (more than "
-                f"{100 * TRIGGER_LOSS:.0f} %)")
+        if v("images_per_trigger") < 1 - TRIGGER_LOSS:
+            add("Few images per trigger", b, f"roiCount / triggerCount = {v('images_per_trigger'):.2f}, under "
+                f"{1 - TRIGGER_LOSS:.2f}: more than {100 * TRIGGER_LOSS:.0f} % fewer images than triggers")
     if len(stats) < 3:
         return problems
     times = sorted((bin_time(b), b) for b in stats)
@@ -346,49 +352,50 @@ def check_bins(stats, bin_time):
 QC_CSV = "qc_bins.csv"
 # (stat, EcoTaxa column, check that flags it or None for a value without flag, flag when it does). IODE scale (BODC):
 # 1 good, 3 probably bad (doubtful), 4 bad (failed), 9 missing value.
-QC_COLUMNS = [("rois", "sample_acq_qc_images", None, None),  # value only, no flag (see BIN_CHECKS)
-              ("ml_analyzed", "sample_acq_volume_analyzed_ml", None, None),
-              ("syringe_ml", "sample_acq_qc_syringe_volume_ml", None, None),
-              ("run_time", "sample_acq_qc_run_time_s", "Incomplete run", 4),
-              ("images_per_trigger", "sample_acq_qc_images_per_trigger", "Few images per trigger", 4),
-              ("humidity", "sample_acq_qc_humidity_pct", None, None),
-              ("stream_y_median", "sample_acq_qc_stream_y_median_px", None, None),
-              ("stream_y_spread", "sample_acq_qc_stream_y_spread_px", None, None),
-              ("cut_percent", "sample_acq_qc_cut_images_pct", None, None)]
-# Only the checks with a flag go to EcoTaxa (Amanda, 2026-11-24), as sample columns: they are about the whole bin
-# (the sample), and SeaSTAR makes one EcoTaxa acquisition per trigger. The other values are shown in step 2 only,
-# except the volume analysed: a measure, needed for concentrations. Names (Amanda, 2026-11-25): sample_acq_qc_ for
-# the checks of the run in the IFCB, sample_qc_ for the checks of the deployment (the sampling: gap, cruise sheet).
-QC_EXPORT = (["sample_acq_volume_analyzed_ml"] + [c for _, c, check, _ in QC_COLUMNS if check]
+QC_COLUMNS = [("rois", "acq_qc_images", None, None),  # value only, no flag (see BIN_CHECKS)
+              ("ml_analyzed", "acq_volume_analyzed_ml", None, None),
+              ("syringe_ml", "acq_qc_syringe_volume_ml", None, None),
+              ("run_time", "acq_qc_run_time_s", "Incomplete run", 4),
+              ("images_per_trigger", "acq_qc_images_per_trigger", "Few images per trigger", 4),
+              ("humidity", "acq_qc_humidity_pct", None, None),
+              ("stream_y_median", "acq_qc_stream_y_median_px", None, None),
+              ("stream_y_spread", "acq_qc_stream_y_spread_px", None, None),
+              ("cut_percent", "acq_qc_cut_images_pct", None, None)]
+# Only the checks with a flag go to EcoTaxa (Amanda, 2026-11-24), and the volume analysed (a measure, needed for
+# concentrations); the other values are shown in step 2 only. Since 2026-12-07 (Emilie's structure, SeaSTAR makes one
+# EcoTaxa acquisition per bin): acq_ columns, as checks of the run in the IFCB; sample_qc_ for the checks of the
+# deployment (the sampling: gap, cruise sheet). Until then sample_acq_qc_ (sample_acq_volume_analyzed_ml).
+# acq_qc_images_per_trigger: its flag only, the value is acq_roi_count / acq_trigger_count of the same table (Amanda).
+QC_FLAG_ONLY = {"acq_qc_images_per_trigger"}
+QC_EXPORT = (["acq_volume_analyzed_ml"] + [c for _, c, check, _ in QC_COLUMNS if check and c not in QC_FLAG_ONLY]
              + [c + "_flag" for _, c, check, _ in QC_COLUMNS if check]
-             + ["sample_qc_gap_before_h", "sample_acq_qc_flag", "sample_acq_qc_flag_causes", "sample_acq_qc_procedure"])
+             + ["acq_qc_flag", "acq_qc_flag_causes", "acq_qc_procedure", "sample_qc_gap_before_h"])
 QC_NEEDS = {"run_time": "syringe_ml"}  # the check of a value also needs this one, or its flag is 9
 QC_GOOD, QC_MISSING = 1, 9
 # Written as the conditions a good bin meets, with what the flags mean: the names of the failures ("Incomplete
-# run") here read as a problem of a bin flagged 1 (Amanda, 2026-11-25). The failures are in sample_acq_qc_flag_causes.
-QC_PROCEDURE = ("Bin checks of the IFCB app: run time at least half the expected (1200 s per 5 mL of "
-                "SyringeSampleVolume, or of altSyringeSampleVolume when sampleType is Alternative) and at least 85 % as many images as triggers. Flag 1 = passed, 4 = failed, "
+# run") here read as a problem of a bin flagged 1 (Amanda, 2026-11-25). The failures are in acq_qc_flag_causes.
+QC_PROCEDURE = ("Bin checks of the IFCB app: run time (acq_qc_run_time_s) at least half the expected, 1200 s per 5 mL of "
+                "SyringeSampleVolume, or of altSyringeSampleVolume when sampleType is Alternative; acq_roi_count / "
+                "acq_trigger_count (roiCount / triggerCount of the .hdr) at least 0.85. Flag 1 = passed, 4 = failed, "
                 "9 = not checkable. NOC IFCB QC procedure in development.")
-# Checks of each image (Amanda, 2026-11-25): the columns are in every EcoTaxa table, empty until the NOC IFCB QC
-# procedure sets the methods and thresholds (cut image; image outside the stream of particles). Same pattern as the
-# sample_acq_qc_ columns: a value and its flag per check, then the worst flag, its causes and the procedure.
-OBJECT_QC_COLUMNS = {"object_qc_cut_edge": "t", "object_qc_cut_edge_flag": "f",
-                     "object_qc_stream_distance_px": "f", "object_qc_stream_distance_px_flag": "f",
+# Checks of the run still to define with the NOC IFCB QC procedure (Emilie Houliez, 2026-12-07): empty columns of every
+# EcoTaxa table, a value and its flag each (cut images; position and stability of the core sample stream). Done for the
+# whole bin, not per image.
+ACQ_QC_COLUMNS = {"acq_qc_cut_images": "f", "acq_qc_cut_images_flag": "f",
+                  "acq_qc_core_sample_stream": "f", "acq_qc_core_sample_stream_flag": "f"}
+# Checks of each image, i.e. of its trigger (Emilie, 2026-12-07; the values of the trigger are object_ columns since
+# SeaSTAR makes one acquisition per bin): empty, to define: several images for one trigger (particles passed
+# together), saturated scattering or fluorescence signal (none, scattering, fluorescence, both). Then the worst flag,
+# its causes and the procedure.
+OBJECT_QC_COLUMNS = {"object_qc_images": "f", "object_qc_images_flag": "f",
+                     "object_qc_saturated_signal": "t", "object_qc_saturated_signal_flag": "f",
                      "object_qc_flag": "f", "object_qc_flag_causes": "t", "object_qc_procedure": "t"}
-# Checks of each trigger (Amanda, 2026-11-25): SeaSTAR makes one EcoTaxa acquisition per trigger, so these are the
-# only checks of the acq_ level. Empty, ideas to assess with the NOC IFCB QC procedure: several images for one trigger (acq_qc_images: images of this trigger)
-# (particles passed together), saturated scattering or fluorescence signal (none, scattering, fluorescence, both),
-# unusual time of flight (ratio to the median of the bin). With the 18 acq_ columns of SeaSTAR: 27, EcoTaxa takes 30.
-ACQ_QC_COLUMNS = {"acq_qc_images": "f", "acq_qc_images_flag": "f",
-                  "acq_qc_saturated_signal": "t", "acq_qc_saturated_signal_flag": "f",
-                  "acq_qc_time_of_flight_ratio": "f", "acq_qc_time_of_flight_ratio_flag": "f",
-                  "acq_qc_flag": "f", "acq_qc_flag_causes": "t", "acq_qc_procedure": "t"}
 SAMPLE_COLUMNS_MAX = 60  # EcoTaxa accepts at most 60 sample_ columns
 
 
 def qc_rows(stats, problems):
-    """One dict per bin: each value, its flag (<column>_flag), the worst flag of the bin (sample_acq_qc_flag), the reasons
-    (sample_acq_qc_flag_causes, "ok" if none; a gap before a bin is not a problem of the bin) and the procedure."""
+    """One dict per bin: each value, its flag (<column>_flag), the worst flag of the bin (acq_qc_flag), the reasons
+    (acq_qc_flag_causes, "ok" if none; a gap before a bin is not a problem of the bin) and the procedure."""
     cut = cut_percent(stats)
     reasons = {}
     gaps = {p["bin"]: p["hours"] for p in problems if p["check"] == "Gap in the sampling"}
@@ -410,17 +417,17 @@ def qc_rows(stats, problems):
         # hours without a bin before this one (gap check), 0 if none, empty if not checked (< 3 bins); no flag
         row["sample_qc_gap_before_h"] = gaps.get(b, 0) if len(stats) >= 3 else ""
         known = [f for f in flags if f != QC_MISSING]
-        row["sample_acq_qc_flag"] = max(known) if known else QC_MISSING
-        row["sample_acq_qc_flag_causes"] = "; ".join(reasons.get(b, [])) or "ok"
-        row["sample_acq_qc_procedure"] = QC_PROCEDURE
+        row["acq_qc_flag"] = max(known) if known else QC_MISSING
+        row["acq_qc_flag_causes"] = "; ".join(reasons.get(b, [])) or "ok"
+        row["acq_qc_procedure"] = QC_PROCEDURE
         rows.append(row)
     return rows
 
 
 def qc_flag(row):
-    """The worst flag of a row of qc_bins.csv, also in older files: sample_qc_flag (until 2026-11-25) and acq_qc_flag
-    (an hour on 2026-11-24)."""
-    return row.get("sample_acq_qc_flag") or row.get("sample_qc_flag") or row.get("acq_qc_flag")
+    """The worst flag of a row of qc_bins.csv, also in older files: sample_acq_qc_flag (2026-11-25 to 12-07),
+    sample_qc_flag (until 2026-11-25). acq_qc_flag was also the flag of the bin for an hour on 2026-11-24."""
+    return row.get("acq_qc_flag") or row.get("sample_acq_qc_flag") or row.get("sample_qc_flag")
 
 
 def qc_flags(root):
@@ -433,7 +440,7 @@ def qc_flags(root):
 
 
 def bad_bins(root):
-    """Bins flagged bad (sample_acq_qc_flag 4) in metadata/qc_bins.csv, sorted: not processed in steps 4 and 5 unless
+    """Bins flagged bad (acq_qc_flag 4) in metadata/qc_bins.csv, sorted: not processed in steps 4 and 5 unless
     asked (--include-bad, or the box of the app). [] before the raw data check."""
     return sorted(b for b, flag in qc_flags(root).items() if flag == str(4))
 
@@ -445,7 +452,7 @@ def skip_bad(root, bins, include_bad):
 
 
 def write_qc(root, stats, problems):
-    """metadata/qc_bins.csv (the QC_EXPORT columns of qc_rows): put in the EcoTaxa tables as sample columns. Returns its path.
+    """metadata/qc_bins.csv (the QC_EXPORT columns of qc_rows): put in the EcoTaxa tables, bound per bin. Returns its path.
     Written only when its content changes: a newer file makes the zips look older than the raw data check."""
     rows = [{k: r[k] for k in ["bin"] + QC_EXPORT} for r in qc_rows(stats, problems)]
     path = os.path.join(root, "metadata", QC_CSV)
@@ -488,7 +495,7 @@ def qc_bindcols(root):
         return []
     with open(path, newline="", encoding="utf-8") as f:
         header = next(csv.reader(f), [])
-    return [f"{c}:{'t' if c in ('sample_acq_qc_flag_causes', 'sample_acq_qc_procedure') else 'f'}:{c}" for c in header if c in QC_EXPORT]
+    return [f"{c}:{'t' if c in ('acq_qc_flag_causes', 'acq_qc_procedure') else 'f'}:{c}" for c in header if c in QC_EXPORT]
 
 
 def roi_positions(root, bin_name):
@@ -676,10 +683,10 @@ def warnings(root, step):
                            "bins again.")
         if not os.path.isfile(os.path.join(root, "metadata", QC_CSV)):
             out.append("No result of the raw data check yet (step 2, make_figures.py): the zips would have no "
-                       "sample_acq_qc_ columns.")
+                       "acq_qc_ columns.")
         elif len(qc_bindcols(root)) < len(QC_EXPORT):
-            out.append("The result of the raw data check was saved in an older format (before 2026-11-24): open step 2 "
-                       "again (or run make_figures.py) to write the current sample_acq_qc_ columns.")
+            out.append("The result of the raw data check was saved in an older format (before 2026-12-07): open step 2 "
+                       "again (or run make_figures.py) to write the current acq_qc_ columns.")
         n = count_sample_columns(root)
         if n > SAMPLE_COLUMNS_MAX:
             out.append(f"The EcoTaxa tables would have up to {n} sample_ columns, EcoTaxa accepts {SAMPLE_COLUMNS_MAX}: "

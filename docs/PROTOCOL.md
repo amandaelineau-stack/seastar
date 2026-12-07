@@ -63,7 +63,7 @@ flowchart LR
     S4 --> FEAT[("whoi_v4_V131_features/<br/>features, blobs, WHOI version")]
     FEAT --> S5["5 · EcoTaxa tables"]
     META -->|"sample_ and object_ columns"| S5
-    QC -->|"sample_acq_qc_ columns,<br/>bad bins left out"| S5
+    QC -->|"acq_qc_ columns,<br/>bad bins left out"| S5
     RAW -->|"images"| S5
     S5 --> ZIP[("ecotaxa_import_zip_seastar/<br/>one zip per bin")]
 ```
@@ -183,27 +183,23 @@ other pages; each page shows it at the top, with a **Rescan** button.
   cells not checked (flag 9). The flags follow the IODE scale used by BODC: 1 good, 3 probably bad, 4 bad,
   9 missing. Only the well-established checks, none compared with the rest of the cruise (a whole cruise with a
   problem would look good): *Incomplete run* (run time < half the expected, 1200 s per 5 mL of the `SyringeSampleVolume`
-  of the `.hdr`) and *Few images per trigger* (more than 15 % fewer images than triggers), both bad (4). The other
+  of the `.hdr`, or of `altSyringeSampleVolume` when `sampleType` is Alternative) and *Few images per trigger* (`roiCount` / `triggerCount` of the `.hdr` under 0.85), both bad (4). The other
   values (images, volume, humidity, stream of particles, cut images) are given without a flag; the NOC IFCB QC
   procedure, in development, will add checks. *Gap in the sampling* is not a flag, and means nothing for discrete
   samples (Niskin bottles analysed in batches). *Why each bin is flagged* gives each reason with its values.
-- The result of the three checks is saved in `metadata/qc_bins.csv` and goes into the EcoTaxa tables as sample
-  columns (a bin is the EcoTaxa sample; SeaSTAR makes one EcoTaxa acquisition per trigger, so values of the whole bin
-  belong to the sample). Names (since 2026-11-25): `sample_acq_qc_` for the checks of the run in the IFCB,
-  `sample_qc_` for the checks of the deployment (the sampling). Columns: the volume analysed
-  (`sample_acq_volume_analyzed_ml`, for concentrations); the run time (`sample_acq_qc_run_time_s`) and the images per
-  trigger (`sample_acq_qc_images_per_trigger`) with their flags (`…_flag`), the worst flag of the bin
-  (`sample_acq_qc_flag`), its causes (`sample_acq_qc_flag_causes`, `ok` if none) and the procedure
-  (`sample_acq_qc_procedure`); the hours without a bin before the bin (`sample_qc_gap_before_h`, 0 if no gap, no
-  flag). 9 columns (14 until 2026-11-24, with the values without a flag too, which are now shown in the app only). Since 2026-11-25 step 5 also adds 7 empty columns for
-  the checks of each image to come, filled once the NOC IFCB QC procedure sets them: `object_qc_cut_edge` (none, left,
-  right, both) and `object_qc_stream_distance_px` (distance to the centre of the stream of the bin), each with its
-  `_flag`, then `object_qc_flag`, `object_qc_flag_causes` and `object_qc_procedure`. And 9 empty columns for
-  possible checks of each trigger (SeaSTAR makes one EcoTaxa acquisition per trigger): `acq_qc_images` (images of the
-  trigger), `acq_qc_saturated_signal` (none, scattering, fluorescence, both) and `acq_qc_time_of_flight_ratio` (to the
-  median of the bin), each with its `_flag`, then `acq_qc_flag`, `acq_qc_flag_causes` and `acq_qc_procedure`: with the
-  18 `acq_` columns of SeaSTAR, 27 of the 30 EcoTaxa accepts. Doubtful bins are then
-  known before the classification, and can be filtered in EcoTaxa (e.g. `sample_acq_qc_flag` = 1). A later QC procedure
+- The result of the checks is saved in `metadata/qc_bins.csv` and goes into the EcoTaxa tables. Since 2026-12-07 (structure of Emilie Houliez, NOC IFCB QC) SeaSTAR makes one EcoTaxa acquisition per bin: `sample_` = the sampling (position, depth, Niskin or in situ, environment), `acq_` = how the instrument was set up for the run (the 18 settings and counts of the `.hdr`: `acq_sample_type`, `acq_camera_gain`, `acq_syringe_sample_volume`, PMT voltages and thresholds and their `alt_` versions, `acq_trigger_count`, `acq_roi_count`) and the checks of the run, `object_` = each image with the values of its trigger (`object_peak_a`, `object_time_of_flight`…).
+  The check columns: the volume analysed (`acq_volume_analyzed_ml`, for concentrations); the run time
+  (`acq_qc_run_time_s`) with its flag; the flag of the images per trigger (`acq_qc_images_per_trigger_flag`: the ratio
+  is `acq_roi_count` / `acq_trigger_count` of the same table, so it is not repeated); the worst flag of the bin
+  (`acq_qc_flag`), its causes (`acq_qc_flag_causes`, `ok` if none) and the procedure (`acq_qc_procedure`); the hours
+  without a bin before the bin (`sample_qc_gap_before_h`, a check of the deployment, 0 if no gap, no flag). Step 5
+  also adds empty columns for the checks to come, filled once the NOC IFCB QC procedure sets them: of the run,
+  `acq_qc_cut_images` and `acq_qc_core_sample_stream` with their flags; of each image (its trigger),
+  `object_qc_images` (images of the trigger) and `object_qc_saturated_signal` (none, scattering, fluorescence, both)
+  with their flags, then `object_qc_flag`, `object_qc_flag_causes` and `object_qc_procedure`. About 31 free `acq_`
+  columns: more than the 30 EcoTaxa accepted until now, 60 asked for (2026-12-07). History: `sample_acq_qc_` columns
+  from 2026-11-25 to 12-07, `sample_qc_` before (SeaSTAR then made one acquisition per trigger). Doubtful bins are
+  known before the classification, and can be filtered in EcoTaxa (e.g. `acq_qc_flag` = 1). A later QC procedure
   can write the same file: step 5 only reads it. EcoTaxa accepts 60 `sample_` columns: step 5 warns if a project
   could get more.
 
@@ -397,7 +393,7 @@ python make_figures.py Y:\ifcb_sn225_jc278_pap2025new
 - Reads the `.adc` and `.hdr` of the bins not read yet (slow on Y:\; the feature extraction also reads them). Before
   the metadata, it plots the concentration and the instrument values only; run it again after step 3 for the map
   and the environmental values. Move the failed bins out of `raw/` before step 4.
-- Writes `metadata/qc_bins.csv`, the result of the checks for the EcoTaxa tables (`sample_acq_qc_` columns, see the app
+- Writes `metadata/qc_bins.csv`, the result of the checks for the EcoTaxa tables (`acq_qc_` columns, see the app
   protocol, step 2).
 - As in the app, each figure colours only the bins flagged for a reason it shows, with the reason in the legend (the
   metadata points come from the last `log/metadata_check_<date>.txt`).
@@ -441,7 +437,7 @@ python make_metadata.py Y:\ifcb_sn225_jc278_pap2025new Y:\ifcb_sn225_jc278_pap20
 python extract_features.py Y:\ifcb_sn225_jc278_pap2025new --workers 14
 ```
 
-- Skips the bins that already have a feature file; safe to run again after a stop. The bad bins of step 2 (`sample_acq_qc_flag` 4 in `metadata/qc_bins.csv`: incomplete run, images lost) are left out, unless `--include-bad` (in the app: the box *Include the bad bins*, unchecked by default).
+- Skips the bins that already have a feature file; safe to run again after a stop. The bad bins of step 2 (`acq_qc_flag` 4 in `metadata/qc_bins.csv`: incomplete run, images lost) are left out, unless `--include-bad` (in the app: the box *Include the bad bins*, unchecked by default).
 - One bin or one day at a time: `--bins D20250810T164958_IFCB225 D20250811` does only those bins (a day = all its
   bins), even if they already have features: the new files replace the old ones. A name that is not in `raw/` stops
   the script before anything is done, with the closest bin names.
@@ -472,7 +468,7 @@ python make_ecotaxa.py Y:\ifcb_sn225_jc278_pap2025new ^
 (`^` continues the line in the Windows command prompt; use `\` in bash.)
 
 - Without `--blobs`, the zips have no blobs.
-- Skips the bins that already have their zip; a failed bin leaves no zip. The bad bins of step 2 (`sample_acq_qc_flag` 4 in `metadata/qc_bins.csv`: incomplete run, images lost) are left out, unless `--include-bad` (in the app: the box *Include the bad bins*, unchecked by default). Each feature file is checked first (a
+- Skips the bins that already have their zip; a failed bin leaves no zip. The bad bins of step 2 (`acq_qc_flag` 4 in `metadata/qc_bins.csv`: incomplete run, images lost) are left out, unless `--include-bad` (in the app: the box *Include the bad bins*, unchecked by default). Each feature file is checked first (a
   `roi_number` column, one row per image): a bin that fails is listed, with no zip.
 - One bin or one day at a time: `--bins …`, as for the features. The bins are made again even if they have their
   zip; the new zip replaces the old one only once it is complete, so a failure keeps the old zip. For example, after
@@ -535,7 +531,7 @@ files.
 | `log/features_<date>.log`, `log/features_status.json` | step 4 | each bin done or failed |
 | `log/bin_stats.csv` | step 2 (or 3) | images, mL analysed and concentration per bin |
 | `metadata/metadata_ecotaxa.csv` / `.json` | step 3 | metadata with the EcoTaxa names, types and choices |
-| `metadata/qc_bins.csv` | step 2 | the result of the raw data check per bin, put in the EcoTaxa tables (`sample_acq_qc_` columns) |
+| `metadata/qc_bins.csv` | step 2 | the result of the raw data check per bin, put in the EcoTaxa tables (`acq_qc_` columns) |
 | `log/metadata_check_<date>.txt` | step 3 | the points to check, with their spreadsheet rows |
 | `figures/sample_qc_*.png`, `figures/acquisition_qc_*.png` | steps 2 and 3 | the sampling metadata figures (map, environmental values) and the acquisition figures (concentration, images per trigger, stream, cut images, humidity); the older `qc_*.png` are removed when they are made again |
 | `figures/blobs_<bin>_seed<n>.png` | `show_blobs.py` | images above their blobs |

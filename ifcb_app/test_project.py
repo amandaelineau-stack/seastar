@@ -37,14 +37,14 @@ def test_create_and_scan():
 
         with open(os.path.join(day, "D20260802T010203_IFCB225.hdr"), "w") as f:
             f.write("softwareVersion: 1.0\nrunTime: 1260\ninhibitTime: 60\ntriggerCount: 3\nhumidity: 95.5\n"
-                    "HumidityAlarmThreshold(%): 90\nSyringeSampleVolume: 5\n")
+                    "HumidityAlarmThreshold(%): 90\nSyringeSampleVolume: 5\nroiCount: 2\n")
         with open(os.path.join(day, "D20260802T010203_IFCB225.adc"), "w") as f:  # 2 images, 1 trigger without image
             f.write("\n".join(",".join(["1"] * 13 + [x, y, w, w] + ["0"] * 7) for x, y, w in
                               (("0", "5", "10"), ("1", "1", "0"), ("2", "9", "12"))))
         stats = project.bin_stats(root, ["D20260802T010203_IFCB225"])["D20260802T010203_IFCB225"]
         expected = {"rois": 2, "ml_analyzed": 5.0, "rois_per_ml": 0.4,  # 0.25 mL/min x 20 min
                     "triggers": 3, "images_per_trigger": 0.667, "run_time": 1260, "humidity": 95.5, "humidity_alarm": 90,
-                    "stream_y_median": 7, "cut_left": 1, "right_edge": 14, "cut_right": 1, "syringe_ml": 5, "alternative": 0}
+                    "stream_y_median": 7, "cut_left": 1, "right_edge": 14, "cut_right": 1, "syringe_ml": 5, "alternative": 0, "roi_count": 2}
         assert {k: stats[k] for k in expected} == expected, stats
         assert os.path.isfile(os.path.join(root, "log", project.STATS_CSV))
         assert project.load_stats(root)["D20260802T010203_IFCB225"] == stats  # saved and read back
@@ -68,22 +68,22 @@ def test_create_and_scan():
         assert checks == {("Gap in the sampling", "D20260802T230000_IFCB225")}, checks
         gap_rows = {r["bin"]: r for r in project.qc_rows(cruise, project.check_bins(cruise, t))}
         assert gap_rows["D20260802T230000_IFCB225"]["sample_qc_gap_before_h"] > 10  # value only: the bin stays good
-        assert gap_rows["D20260802T230000_IFCB225"]["sample_acq_qc_flag"] != 4
+        assert gap_rows["D20260802T230000_IFCB225"]["acq_qc_flag"] != 4
         assert [p["check"] for p in project.check_bins({"D20260802T010000_IFCB225": {  # one bin is enough
-            "rois": 80, "triggers": 100, "run_time": 250, "syringe_ml": 2.5}}, t)] == ["Incomplete run",
+            "rois": 80, "triggers": 100, "images_per_trigger": 0.8, "run_time": 250, "syringe_ml": 2.5}}, t)] == ["Incomplete run",
                                                                                      "Few images per trigger"]
 
         ok = {"rois": 3000, "ml_analyzed": 4.5, "rois_per_ml": 666, "triggers": 2950, "images_per_trigger": 1.02,
               "run_time": 1200, "humidity": 22, "humidity_alarm": 90, "stream_y_median": 560, "stream_y_spread": 440,
               "cut_left": 6, "right_edge": 1358, "cut_right": 9, "syringe_ml": 5}
         cruise = {f"D20260802T{h:02d}0000_IFCB225": dict(ok, stream_y_median=550 + h) for h in range(0, 8)}
-        bad = {"D20260802T010000_IFCB225": {"rois": 2500},  # 15.3 % fewer than the 2950 triggers
+        bad = {"D20260802T010000_IFCB225": {"images_per_trigger": 0.847},  # roiCount / triggerCount under 0.85
                "D20260802T020000_IFCB225": {"humidity": 93},
                "D20260802T030000_IFCB225": {"stream_y_median": 700},
                "D20260802T040000_IFCB225": {"stream_y_spread": 800},
                "D20260802T050000_IFCB225": {"cut_right": 400},
                "D20260802T060000_IFCB225": {"run_time": 590, "ml_analyzed": 2.0},  # 5 mL: under 600 s
-               "D20260802T070000_IFCB225": {"rois": 2510, "run_time": 610}}  # 14.9 % and 610 s: ok
+               "D20260802T070000_IFCB225": {"images_per_trigger": 0.851, "run_time": 610}}  # 0.851 and 610 s: ok
         for b, change in bad.items():
             cruise[b].update(change)
         found = {(p["bin"], p["check"]) for p in project.check_bins(cruise, t)}
@@ -94,20 +94,21 @@ def test_create_and_scan():
         assert project.bad_bins(root) == bad
         assert project.skip_bad(root, sorted(cruise), False) == ([b for b in sorted(cruise) if b not in bad], bad)
         assert project.skip_bad(root, sorted(cruise), True) == (sorted(cruise), [])
-        assert rows["D20260802T060000_IFCB225"]["sample_acq_qc_flag_causes"] == "Incomplete run", rows
+        assert rows["D20260802T060000_IFCB225"]["acq_qc_flag_causes"] == "Incomplete run", rows
         r6 = rows["D20260802T060000_IFCB225"]
-        assert r6["sample_acq_qc_run_time_s_flag"] == "4" and r6["sample_acq_qc_flag"] == "4", r6
-        assert "sample_acq_volume_analyzed_ml_flag" not in r6 and "sample_acq_qc_cut_images_pct_flag" not in r6
-        assert rows["D20260802T010000_IFCB225"]["sample_acq_qc_images_per_trigger_flag"] == "4"
+        assert r6["acq_qc_run_time_s_flag"] == "4" and r6["acq_qc_flag"] == "4", r6
+        assert "acq_volume_analyzed_ml_flag" not in r6 and "acq_qc_cut_images_pct_flag" not in r6
+        assert rows["D20260802T010000_IFCB225"]["acq_qc_images_per_trigger_flag"] == "4"
+        assert "acq_qc_images_per_trigger" not in rows["D20260802T010000_IFCB225"]  # = acq_roi_count / acq_trigger_count
         for b in ("020000", "030000", "040000", "050000", "070000"):  # humidity, stream, cut images: values only
-            assert rows[f"D20260802T{b}_IFCB225"]["sample_acq_qc_flag"] == "1", b
+            assert rows[f"D20260802T{b}_IFCB225"]["acq_qc_flag"] == "1", b
         no_syringe = {"D20260802T010000_IFCB225": {k: v for k, v in ok.items() if k != "syringe_ml"}}
-        assert project.qc_rows(no_syringe, [])[0]["sample_acq_qc_run_time_s_flag"] == 9
+        assert project.qc_rows(no_syringe, [])[0]["acq_qc_run_time_s_flag"] == 9
         assert 6 <= project.count_sample_columns(root) <= project.SAMPLE_COLUMNS_MAX
-        assert rows["D20260802T070000_IFCB225"]["sample_acq_qc_flag_causes"] == "ok" and "sample_acq_qc_images" not in rows["D20260802T070000_IFCB225"]
+        assert rows["D20260802T070000_IFCB225"]["acq_qc_flag_causes"] == "ok" and "acq_qc_images" not in rows["D20260802T070000_IFCB225"]
         binds = project.qc_bindcols(root)
-        assert "sample_acq_qc_flag_causes:t:sample_acq_qc_flag_causes" in binds and "sample_acq_qc_run_time_s:f:sample_acq_qc_run_time_s" in binds
-        assert len(binds) == 9 and "sample_acq_volume_analyzed_ml:f:sample_acq_volume_analyzed_ml" in binds and not any("cut_images" in b for b in binds), binds  # only the checks with a flag
+        assert "acq_qc_flag_causes:t:acq_qc_flag_causes" in binds and "acq_qc_run_time_s:f:acq_qc_run_time_s" in binds
+        assert len(binds) == 8 and "acq_volume_analyzed_ml:f:acq_volume_analyzed_ml" in binds and not any("cut_images" in b for b in binds), binds  # only the checks with a flag
         with open(qc_file, "w", encoding="utf-8") as f:  # a file of before 2026-11-24
             f.write("bin,sample_qc_flag\nD20260802T010000_IFCB225,4\n")  # the name until 2026-11-25
         assert project.bad_bins(root) == ["D20260802T010000_IFCB225"]
