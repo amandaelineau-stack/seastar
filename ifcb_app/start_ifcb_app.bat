@@ -14,6 +14,8 @@ rem no conda environment: the Python launcher (py) if installed, else python
 where py >nul 2>nul && set PY=py -3
 :run
 %PY% -c "import streamlit, pandas, PIL, openpyxl, vl_convert, matplotlib, ifcb_features, seastartool" 2>nul || %PY% -m pip install -r requirements.txt
+rem SeaSTAR installed before 2026-12-07 makes one EcoTaxa acquisition per trigger: replaced by the one of requirements.txt
+%PY% -c "from seastartool.jobs.ifcb_to_ecotaxa.job import HDR_SETTINGS" 2>nul || %PY% -m pip install --force-reinstall --no-deps "seastartool @ git+https://github.com/amandaelineau-stack/seastar.git@feature/one-acquisition-per-bin"
 rem Streamlit asks for an e-mail address on its first start: an empty one is saved here, so it does not wait
 if not exist "%USERPROFILE%\.streamlit\credentials.toml" (
     mkdir "%USERPROFILE%\.streamlit" 2>nul

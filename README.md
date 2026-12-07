@@ -2,20 +2,21 @@
 
 ## About this fork
 
-This is Amanda Elineau's (National Oceanography Centre) fork of [NOC-OI/seastar](https://github.com/NOC-OI/seastar). It is where fixes for the IFCB → EcoTaxa processing of NOC cruises are prepared. The fixes are gathered in the `all-fixes` branch, which upstream reviews as one pull request:
+This is Amanda Elineau's (National Oceanography Centre) fork of [NOC-OI/seastar](https://github.com/NOC-OI/seastar). It is where fixes for the IFCB → EcoTaxa processing of NOC cruises are prepared, as pull requests to upstream:
 
 | Pull request | What it brings |
 |---|---|
-| [#18](https://github.com/NOC-OI/seastar/pull/18) (into `bugfix`) | All the fixes below (first opened one by one as #11–#16) |
+| [#22](https://github.com/NOC-OI/seastar/pull/22) (into `bugfix`, open) | One EcoTaxa acquisition per bin (was one per trigger): the trigger values become `object_` columns, the instrument settings and counts of the `.hdr` become `acq_` columns, `acq_sn` is `IFCB<serial>`; `--tableonly` writes UTF-8 |
+| [#18](https://github.com/NOC-OI/seastar/pull/18) (into `bugfix`, merged, released in v0.19) | All the fixes below (first opened one by one as #11–#16) |
 | | Crashes that hide the real error: `TypeError` on the first missing value (every bin with WHOI ifcb-features v1.3.1 files), `NameError: RuntimeException` |
 | | An input path that matches no file is reported instead of being dropped without a message |
 | | `-p` was unknown (`project_name` declared twice); `--help` crashed at `--stationid` |
 | | The `--bindcol` hint suggests `t` or `f` from the values, instead of always `f` |
 | | Every column of the feature files goes to EcoTaxa (274 columns instead of 88 with the 240 WHOI v4 features) |
 | | No depth of 5 m written when `--depth` is not given |
-| [#17](https://github.com/NOC-OI/seastar/pull/17) (into `devel`) | The IFCB → EcoTaxa pipeline described below (command line and app) |
+| [#17](https://github.com/NOC-OI/seastar/pull/17) (into `devel`, merged 2026-12-03) | The IFCB → EcoTaxa pipeline described below (command line and app) |
 
-The `main` branch of this fork is the upstream code plus this README and the app: the fixes are in the `all-fixes` branch.
+The `main` branch of this fork is the upstream code plus this README and the app; the SeaSTAR changes not released yet are in the branch `feature/one-acquisition-per-bin`, which the app installs.
 
 ## IFCB → EcoTaxa pipeline
 
@@ -122,7 +123,7 @@ On Windows:
 1. Double-click `ifcb_app/create_shortcut.bat` once: it puts an **IFCB pipeline** shortcut on the desktop.
 2. Start the app from that shortcut. Keep the black window open while you use the app, and close it to stop the app.
 
-The launcher (`start_ifcb_app.bat`) uses the conda environment `ifcb_app` when there is one, otherwise the Python of the computer. On the first start, it installs the requirements (Streamlit, pandas, Pillow, openpyxl, vl-convert, WHOI ifcb-features and SeaSTAR from the `all-fixes` branch of this fork, which gathers the SeaSTAR fixes of pull request #18 until they are merged). Installing WHOI ifcb-features needs [git](https://git-scm.com).
+The launcher (`start_ifcb_app.bat`) uses the conda environment `ifcb_app` when there is one, otherwise the Python of the computer. On the first start, it installs the requirements (Streamlit, pandas, Pillow, openpyxl, vl-convert, WHOI ifcb-features and SeaSTAR from the `feature/one-acquisition-per-bin` branch of this fork, pull request #22, until it is released; an older SeaSTAR is replaced at start). Installing WHOI ifcb-features needs [git](https://git-scm.com).
 
 On any system, after the install of the command line section: `python -m streamlit run app.py` in `ifcb_app`.
 
