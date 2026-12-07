@@ -468,6 +468,10 @@ python make_ecotaxa.py Y:\ifcb_sn225_jc278_pap2025new ^
 (`^` continues the line in the Windows command prompt; use `\` in bash.)
 
 - Without `--blobs`, the zips have no blobs.
+- `--tables-only` (in the app: *Tables only, without images*): only the EcoTaxa table of each bin, without images
+  (much faster), in `ecotaxa_tables_seastar/ecotaxa_<cruise>_<bin>.tsv`; the zips are not touched. Imported in
+  EcoTaxa as an update, a table changes the metadata and QC columns of the objects already there (found by their
+  `object_id`): for a corrected spreadsheet or a new QC, without uploading the images again.
 - Skips the bins that already have their zip; a failed bin leaves no zip. The bad bins of step 2 (`acq_qc_flag` 4 in `metadata/qc_bins.csv`: incomplete run, images lost) are left out, unless `--include-bad` (in the app: the box *Include the bad bins*, unchecked by default). Each feature file is checked first (a
   `roi_number` column, one row per image): a bin that fails is listed, with no zip.
 - One bin or one day at a time: `--bins …`, as for the features. The bins are made again even if they have their

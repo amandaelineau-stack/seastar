@@ -2,13 +2,16 @@
 
     python make_ecotaxa.py <project folder> --operator "Full Name" [--qcdby "Full Name"] [--project-name NAME]
                            [--ship SHIP] [--cruise CRUISE] [--blobs] [--workers N] [--bins BIN_OR_DAY ...]
-                           [--include-bad]
+                           [--include-bad] [--tables-only]
 
 Each zip has the images, the WHOI features, the metadata of step 3 (metadata/metadata_ecotaxa.csv) and the
 feature extractor version; with --blobs, the blob of each image as a second image (img_rank 1).
 Bins that already have their zip are skipped. With --bins, only those bins (or all the bins of a day, e.g.
 D20260729) are made, even if they have their zip: the new zip replaces the old one once complete. Zips: ecotaxa_import_zip_seastar/<cruise name>_<bin>.zip (e.g. pap2025new_D20250810T164958_IFCB225.zip).
 The bad bins of the raw data check (acq_qc_flag 4 in metadata/qc_bins.csv) are left out, unless --include-bad.
+With --tables-only, only the EcoTaxa table of each bin, without images and blobs (much faster), in
+ecotaxa_tables_seastar/ecotaxa_<cruise name>_<bin>.tsv: to update the metadata and QC columns of objects already in
+EcoTaxa (an import of tables only updates the objects it finds by object_id). The zips are not touched.
 Progress is written to log/ecotaxa_status.json (read by the app) and log/ecotaxa_<date>.log.
 """
 import argparse
@@ -29,23 +32,27 @@ import metadata
 import project
 
 ZIP_DIR = "ecotaxa_import_zip_seastar"
+TABLE_DIR = "ecotaxa_tables_seastar"  # --tables-only
 
 
-def zip_path(root, bin_name):
+def zip_path(root, bin_name, tables_only=False):
+    """The zip of a bin, or its table alone (EcoTaxa reads only the tables named ecotaxa*.tsv)."""
     info = project.scan_name(root)
     prefix = info["cruise_name"] + "_" if info else ""  # lower case, as the project folder (was upper case before 2026-11-23)
+    if tables_only:
+        return os.path.join(root, TABLE_DIR, "ecotaxa_" + prefix + bin_name + ".tsv")
     return os.path.join(root, ZIP_DIR, prefix + bin_name + ".zip")
 
 
-def plan(root):
+def plan(root, tables_only=False):
     """(bins to do, bins without features, bins already done)."""
     bins = project.complete_bins(root)
     without = set(project.bins_without_features(root))
     with_features = [b for b in bins if b not in without]
-    zip_dir = os.path.join(root, ZIP_DIR)
+    out_dir = os.path.join(root, TABLE_DIR if tables_only else ZIP_DIR)
     # one listing: a check per bin is slow on Y:. Lower case: the older AR7E_<bin>.zip names count too
-    made = {f.lower() for f in os.listdir(zip_dir)} if os.path.isdir(zip_dir) else set()
-    done = [b for b in with_features if os.path.basename(zip_path(root, b)).lower() in made]
+    made = {f.lower() for f in os.listdir(out_dir)} if os.path.isdir(out_dir) else set()
+    done = [b for b in with_features if os.path.basename(zip_path(root, b, tables_only)).lower() in made]
     return [b for b in with_features if b not in set(done)], sorted(without), done
 
 
@@ -88,7 +95,7 @@ def make_one(root, bin_name, raw_path, args, bindcols, stats=None):
     problem = project.feature_file_problem(root, bin_name, stats)
     if problem:  # SeaSTAR would make a zip without features and no error
         raise RuntimeError(problem + ": run extract_features.py --bins " + bin_name)
-    out = zip_path(root, bin_name)
+    out = zip_path(root, bin_name, args.tables_only)
     with tempfile.TemporaryDirectory() as tmp:
         new = os.path.join(tmp, os.path.basename(out))  # replaces `out` only once complete: a failed redo keeps the old zip
         inputs = [raw_path + ext for ext in (".hdr", ".adc", ".roi")]
@@ -104,6 +111,8 @@ def make_one(root, bin_name, raw_path, args, bindcols, stats=None):
             if value:
                 cmd += [option, value]
         cmd += ["--bindcol", "feature_extractor_release:t:process_feature_extractor_release", *bindcols, "-o", new]
+        if args.tables_only:
+            cmd.append("--tableonly")
         run = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         errors = [l for l in run.stdout.splitlines() if l.startswith("[ERR]")]
@@ -112,10 +121,10 @@ def make_one(root, bin_name, raw_path, args, bindcols, stats=None):
             raise RuntimeError(f"SeaSTAR failed: {last}")
         # empty for now: the checks of each trigger and of each image are to come
         ecotaxa.add_columns(new, {**project.ACQ_QC_COLUMNS, **project.OBJECT_QC_COLUMNS})
-        blobs = ecotaxa.add_blobs(new, root) if args.blobs else 0
+        blobs = ecotaxa.add_blobs(new, root) if args.blobs and not args.tables_only else 0
         shutil.copyfile(new, out + ".part")  # never half a zip under its real name (copy: tmp and out may be on two drives)
         os.replace(out + ".part", out)
-    return f"{len(errors)} missing values" + (f", {blobs} blobs" if args.blobs else "")
+    return f"{len(errors)} missing values" + (f", {blobs} blobs" if blobs else "")
 
 
 def main():
@@ -132,6 +141,8 @@ def main():
                         help="only these bins (names, or days DYYYYMMDD), made again even if they have their zip")
     parser.add_argument("--include-bad", action="store_true",
                         help="also the bad bins of the raw data check (acq_qc_flag 4), left out by default")
+    parser.add_argument("--tables-only", action="store_true",
+                        help=f"only the EcoTaxa table of each bin, without images, in {TABLE_DIR}/ (to update objects already in EcoTaxa)")
     args = parser.parse_args()
 
     root = os.path.abspath(args.project)
@@ -147,16 +158,16 @@ def main():
         todo = [b for b in chosen if b not in without]
         skipped = [b for b in chosen if b in without]
     else:
-        todo, _, _ = plan(root)
+        todo, _, _ = plan(root, args.tables_only)
         todo, bad = project.skip_bad(root, todo, args.include_bad)
-    os.makedirs(os.path.join(root, ZIP_DIR), exist_ok=True)
+    os.makedirs(os.path.join(root, TABLE_DIR if args.tables_only else ZIP_DIR), exist_ok=True)
     raw = project.raw_bin_paths(root, todo)
     stats = project.load_stats(root)  # image counts, to check the feature files
     columns = metadata.read_choices(os.path.join(root, "metadata")).get("columns", {})
     bindcols = metadata.bindcol_args(columns) if os.path.isfile(os.path.join(root, "metadata", metadata.OUTPUT_CSV)) else []
     bindcols += project.qc_bindcols(root)  # the result of the raw data check, as acq_qc_ columns
     status = {"pid": os.getpid(), "started": datetime.now().isoformat(timespec="seconds"), "workers": args.workers,
-              "blobs": args.blobs, "total": len(todo), "done": 0, "errors": [], "finished": None}
+              "blobs": args.blobs and not args.tables_only, "tables_only": args.tables_only, "total": len(todo), "done": 0, "errors": [], "finished": None}
     status_path = os.path.join(log_dir, "ecotaxa_status.json")
     log = open(os.path.join(log_dir, f"ecotaxa_{datetime.now():%Y%m%d_%H%M%S}.log"), "a", encoding="utf-8")
 
@@ -175,7 +186,8 @@ def main():
         say(f"WARNING: {w}\n")
     if bad:
         say(f"{len(bad)} bad bin(s) (flag 4) not processed (--include-bad to process them): {', '.join(bad)}\n")
-    say(f"SeaSTAR EcoTaxa zips, {len(todo)} bins, {args.workers} at a time, blobs: {args.blobs}, "
+    say(f"SeaSTAR EcoTaxa {'tables only (no images)' if args.tables_only else 'zips'}, {len(todo)} bins, "
+        f"{args.workers} at a time, blobs: {args.blobs and not args.tables_only}, "
               f"metadata columns: {len(bindcols)}\n")
     t0 = time.time()
     with ThreadPoolExecutor(max_workers=args.workers) as pool:  # threads: the work is in the SeaSTAR processes

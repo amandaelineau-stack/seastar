@@ -142,9 +142,28 @@ def add_blobs(zip_path, root):
 
 
 def add_columns(zip_path, columns):
-    """Add the columns {name: "t" or "f"} that the tables of an EcoTaxa zip do not have yet, empty, at the end of each
-    row (e.g. project.OBJECT_QC_COLUMNS, to be filled later). The zip is rewritten in place. Returns the number added."""
+    """Add the columns {name: "t" or "f"} that the tables of an EcoTaxa zip (or one .tsv table) do not have yet, empty,
+    at the end of each row (e.g. project.OBJECT_QC_COLUMNS, to be filled later). Rewritten in place. Returns the number
+    added."""
+    def add(data):
+        rows = list(csv.reader(io.StringIO(data.decode("utf-8")), delimiter="\t"))
+        new = [c for c in columns if c not in rows[0]]
+        rows[0] += new
+        rows[1] += [f"[{columns[c]}]" for c in new]
+        for r in rows[2:]:
+            r += [""] * len(new)
+        text = io.StringIO()
+        csv.writer(text, delimiter="\t", lineterminator="\n").writerows(rows)
+        return text.getvalue(), len(new)
+
     tmp = zip_path + ".tmp"
+    if zip_path.endswith(".tsv"):
+        with open(zip_path, "rb") as f:
+            text, added = add(f.read())
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.replace(tmp, zip_path)
+        return added
     added = 0
     with zipfile.ZipFile(zip_path) as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
         for item in src.infolist():
@@ -152,16 +171,9 @@ def add_columns(zip_path, columns):
             if not item.filename.endswith(".tsv"):
                 dst.writestr(item, data)
                 continue
-            rows = list(csv.reader(io.StringIO(data.decode("utf-8")), delimiter="\t"))
-            new = [c for c in columns if c not in rows[0]]
-            rows[0] += new
-            rows[1] += [f"[{columns[c]}]" for c in new]
-            for r in rows[2:]:
-                r += [""] * len(new)
-            added = max(added, len(new))
-            text = io.StringIO()
-            csv.writer(text, delimiter="\t", lineterminator="\n").writerows(rows)
-            dst.writestr(item, text.getvalue())
+            text, n = add(data)
+            added = max(added, n)
+            dst.writestr(item, text)
     os.replace(tmp, zip_path)
     return added
 

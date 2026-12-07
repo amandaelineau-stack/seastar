@@ -52,6 +52,13 @@ def test_add_columns():
             assert z.read("p/a_1.png") == b"image"
         assert rows[0] == ["object_id", "object_area", *project.OBJECT_QC_COLUMNS], rows[0]
         assert rows[1][2:4] == ["[f]", "[f]"] and rows[1][4] == "[t]" and rows[2] == ["a_1", "20"] + [""] * 7, rows
+        table = os.path.join(root, "ecotaxa_x.tsv")  # a table alone (make_ecotaxa.py --tables-only)
+        with open(table, "w", encoding="utf-8", newline="") as f:
+            f.write("object_id\tsample_ctd_id\n[t]\t[t]\na_1\tCTD 3 é\n")
+        assert ecotaxa.add_columns(table, project.OBJECT_QC_COLUMNS) == 7
+        with open(table, encoding="utf-8", newline="") as f:
+            text = f.read()
+        assert "\r" not in text and text.splitlines()[2].startswith("a_1\tCTD 3 é\t"), text
 
 
 def test_compare():
